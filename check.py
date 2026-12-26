@@ -1,10 +1,13 @@
 """Reference check for the UC-10 fixtures.
 
-Run from this folder:  python check.py        (add -v for each case's reason)
-                       python check.py --negative   (signature-only control)
+    python check.py SET                   (add -v for each case's reason)
+    python check.py SET --negative        (signature-only control)
+
+SET is the folder with the fixtures: trust/uc10-drift-v0 in w3c-cg/aikr-trust.
 
 It confirms the fixtures match SHA256SUMS, runs every case and mutation through
-decide(), and compares the result with expected.json. It exits 0 only if all match.
+decide(), and compares the result with expected.json. It exits 0 only if all
+match, so the control is meant to exit 1.
 The 'authority' and 'rows' columns of expected.json are printed for comparison and
 are not computed here. Python 3.10 or later, standard library only.
 """
@@ -15,18 +18,18 @@ import json
 import pathlib
 import sys
 
-HERE = pathlib.Path(__file__).resolve().parent
+SET = None  # folder with the fixtures, set in main()
 
 
 def load(rel):
-    return json.loads((HERE / rel).read_text(encoding="utf-8"))
+    return json.loads((SET / rel).read_text(encoding="utf-8"))
 
 
 def verify_sums():
     bad = []
-    for line in (HERE / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
+    for line in (SET / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, rel = line.split("  ", 1)
-        if hashlib.sha256((HERE / rel).read_bytes()).hexdigest() != digest:
+        if hashlib.sha256((SET / rel).read_bytes()).hexdigest() != digest:
             bad.append(rel)
     return bad
 
@@ -110,8 +113,19 @@ MUTATIONS = {
 
 
 def main():
+    global SET
+    flags = {"-v", "--negative"}
+    paths = [a for a in sys.argv[1:] if a not in flags]
+    if len(paths) != 1 or paths[0].startswith("-"):
+        print("usage: python check.py SET [-v] [--negative]")
+        return 2
+    SET = pathlib.Path(paths[0]).resolve()
     verbose = "-v" in sys.argv
     fn = signature_only if "--negative" in sys.argv else decide
+
+    def case_for(cid):
+        return load(f"fixtures/cases/{cid}.json")
+
     bad = verify_sums()
     if bad:
         print("fixtures do not match SHA256SUMS:", ", ".join(bad))
@@ -121,21 +135,21 @@ def main():
     ok = total = 0
     print(f"{'case':6} {'evidence':18} {'expected':18} authority   rows")
     for cid, e in exp["cases"].items():
-        verdict, reason = fn(load(f"fixtures/cases/{cid}.json"), policy)
+        verdict, reason = fn(case_for(cid), policy)
         match = (verdict, reason) == (e["evidence"], e["reason"]) if fn is decide else verdict == e["evidence"]
         ok += match
         total += 1
-        line = f"{cid:6} {verdict:18} {e['evidence']:18} {e['authority']:11} {e['rows'] or '-'}"
+        line = f"{cid:6} {verdict:18} {e['evidence']:18} {e['authority'] or '-':11} {e['rows'] or '-'}"
         print(line + ("" if match else "   <-- differs") + (f"   [{reason}]" if verbose else ""))
     for mid, m in exp["mutations"].items():
-        case = copy.deepcopy(load(f"fixtures/cases/{m['base']}.json"))
+        case = case_for(m['base'])
         MUTATIONS[mid](case)
         verdict, reason = fn(case, policy)
         match = (verdict, reason) == (m["evidence"], m["reason"]) if fn is decide else verdict == m["evidence"]
         ok += match
         total += 1
         print(f"{mid:6} {verdict:18} {m['evidence']:18} ({m['base']}: {m['change']})" + ("" if match else "   <-- differs"))
-    name = "uc10-drift-signature_only" if fn is signature_only else "uc10-drift"
+    name = "uc10-drift" + ("-signature_only" if fn is signature_only else "")
     print(f"{name}: {ok}/{total}")
     return 0 if ok == total else 1
 
