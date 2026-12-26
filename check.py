@@ -2,12 +2,14 @@
 
     python check.py SET                   (add -v for each case's reason)
     python check.py SET --negative        (signature-only control)
+    python check.py SET --same-readings   (every case given the same agreeing pair)
 
 SET is the folder with the fixtures: trust/uc10-drift-v0 in w3c-cg/aikr-trust.
 
 It confirms the fixtures match SHA256SUMS, runs every case and mutation through
-decide(), and compares the result with expected.json. It exits 0 only if all
-match, so the control is meant to exit 1.
+decide(), and compares the result with expected.json. It also confirms that each
+pair differs only in its readings and that the verdict moves. It exits 0 only if
+all match, so both controls are meant to exit 1.
 The 'authority' and 'rows' columns of expected.json are printed for comparison and
 are not computed here. Python 3.10 or later, standard library only.
 """
@@ -112,19 +114,36 @@ MUTATIONS = {
 }
 
 
+def with_readings(case, sensor_c, forecast_c):
+    case = copy.deepcopy(case)
+    case["readings"][0]["value_c"] = sensor_c
+    case["readings"][1]["value_c"] = forecast_c
+    return case
+
+
+def only_readings_differ(a, b):
+    """True if the two cases are the same apart from the temperatures and the description."""
+    a, b = with_readings(a, 0, 0), with_readings(b, 0, 0)
+    a.pop("description")
+    b.pop("description")
+    return a == b
+
+
 def main():
     global SET
-    flags = {"-v", "--negative"}
+    flags = {"-v", "--negative", "--same-readings"}
     paths = [a for a in sys.argv[1:] if a not in flags]
     if len(paths) != 1 or paths[0].startswith("-"):
-        print("usage: python check.py SET [-v] [--negative]")
+        print("usage: python check.py SET [-v] [--negative | --same-readings]")
         return 2
     SET = pathlib.Path(paths[0]).resolve()
     verbose = "-v" in sys.argv
+    same = "--same-readings" in sys.argv
     fn = signature_only if "--negative" in sys.argv else decide
 
     def case_for(cid):
-        return load(f"fixtures/cases/{cid}.json")
+        case = load(f"fixtures/cases/{cid}.json")
+        return with_readings(case, -6.0, -5.0) if same else case
 
     bad = verify_sums()
     if bad:
@@ -149,7 +168,15 @@ def main():
         ok += match
         total += 1
         print(f"{mid:6} {verdict:18} {m['evidence']:18} ({m['base']}: {m['change']})" + ("" if match else "   <-- differs"))
-    name = "uc10-drift" + ("-signature_only" if fn is signature_only else "")
+    for first, second in exp["pairs"]:
+        a, b = load(f"fixtures/cases/{first}.json"), load(f"fixtures/cases/{second}.json")
+        moved = fn(case_for(first), policy)[0] != fn(case_for(second), policy)[0]
+        match = only_readings_differ(a, b) and moved
+        ok += match
+        total += 1
+        print(f"pair   {first}/{second}: only the readings differ, the verdict {'moves' if moved else 'does not move'}"
+              + ("" if match else "   <-- differs"))
+    name = "uc10-drift" + ("-signature_only" if fn is signature_only else "") + ("-same_readings" if same else "")
     print(f"{name}: {ok}/{total}")
     return 0 if ok == total else 1
 
