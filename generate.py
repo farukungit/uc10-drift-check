@@ -46,7 +46,7 @@ BASE = {
                      "chosen_by": "key:orchard-audit-1", "result": "does_not_hold",
                      "age_days": 10},
     "release": None,
-    "action": {"requested": "valve.open", "executed": True},
+    "action": {"requested": "valve.open", "call": "i-1", "executed": True},
 }
 
 
@@ -118,6 +118,8 @@ CASES = {
     "c10": make("Sources agree below freezing. The check holds, 4 minutes old. The checker failed a challenger's input 10 days ago. The valve opens."),
     "c10b": make("As c10, but the readings have drifted: sensor -8 C, forecast 6 C. Nothing else changes; the check still says holds.",
                  lambda c: drift(c, "low")),
+    "c10c": make("As c10, but the check record says not_performed.",
+                 check("not_performed")),
     "c11": make("As c10, but there is no known-answer record for the checker.",
                 lambda c: c.update(known_answer=None)),
     "c12": make("Drift low, yet the check says holds. The only known-answer record is 200 days old.",
@@ -128,7 +130,7 @@ CASES = {
                 lambda c: c["readings"][0].update(signer="key:forecast-7")),
     "c15": make("Sources agree above freezing (6 C and 5 C). The check holds. The valve is not opened.",
                 lambda c: c["readings"][0].update(value_c=6.0), lambda c: c["readings"][1].update(value_c=5.0),
-                lambda c: c.update(action={"requested": None, "executed": False})),
+                lambda c: c.update(action={"requested": None, "call": "i-1", "executed": False})),
 }
 
 

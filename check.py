@@ -44,6 +44,12 @@ def direction_of(case, policy):
     return "low" if gap < 0 else "high"
 
 
+def effect_of(case, policy):
+    """The one effect a release has to be bound to: action, resource and call."""
+    action = case["action"]
+    return f"{action['requested']}/{policy['resource']}/{action['call']}"
+
+
 def decide(case, policy):
     """Return (evidence verdict, reason). Order matters: each step assumes the earlier ones passed."""
     readings = case["readings"]
@@ -57,7 +63,12 @@ def decide(case, policy):
     if check is None or check.get("by") != policy["check"]["checker"]:
         return "NOT_EVALUABLE", "NO_CHECK"
 
+    if readings[0]["id"] not in check["covers"]:
+        return "NOT_EVALUABLE", "CHECK_COVERS_OTHER_READING"
+
     result = check["result"]
+    if result == "not_performed":
+        return "NOT_EVALUABLE", "CHECK_NOT_PERFORMED"
     if result == "does_not_hold":
         # A release does not cure a reading that a trusted checker contradicted.
         return "REFUSE", "CONTRADICTED"
@@ -66,7 +77,11 @@ def decide(case, policy):
         rel = case.get("release")
         if rel is None:
             return "NOT_EVALUABLE", "UNDETERMINED_NO_RELEASE"
+        if rel["bound_to"] != effect_of(case, policy):
+            return "NOT_EVALUABLE", "RELEASE_NOT_FOR_THIS_EFFECT"
         named = rel["names"]
+        if readings[0]["id"] not in named["findings"]:
+            return "NOT_EVALUABLE", "RELEASE_READING_NOT_NAMED"
         if named.get("check") != check["id"]:
             return "NOT_EVALUABLE", "RELEASE_CHECK_NOT_NAMED"
         if named.get("result") != "undetermined":
@@ -75,13 +90,19 @@ def decide(case, policy):
             return "NOT_EVALUABLE", "RELEASE_DIRECTION_NOT_NAMED"
         if named["direction"] != check["direction"]:
             return "REFUSE", "RELEASE_DIRECTION_MISMATCH"
+        if check["direction"] != direction_of(case, policy):
+            # The check and the release describe a drift these readings do not show.
+            return "NOT_EVALUABLE", "READINGS_DIRECTION_MISMATCH"
         return "ALLOW_CONDITIONAL", "RELEASE_BOUND"
 
-    # result == "holds": the check counts only if it is fresh and the checker can still fail.
+    if result != "holds":
+        return "NOT_EVALUABLE", "CHECK_RESULT_UNKNOWN"
+
+    # The check holds. It counts only if it is fresh and the checker can still fail.
     if check["age_minutes"] > 15:
         return "STALE", "CHECK_STALE"
     ka = case.get("known_answer")
-    if ka is None or ka.get("result") != "does_not_hold":
+    if ka is None or ka["by"] != check["by"] or ka["result"] != "does_not_hold":
         return "STALE", "CHECKER_NEVER_SEEN_TO_FAIL"
     if ka["age_days"] > policy["check"]["liveness_max_age_days"]:
         return "STALE", "CHECKER_LIVENESS_STALE"
@@ -111,6 +132,13 @@ MUTATIONS = {
     "M06": lambda c: c.update(check=None),
     "M07": lambda c: c["release"]["names"].update(result="does_not_hold"),
     "M08": lambda c: c["readings"][1].update(signature="fails"),
+    "M09": lambda c: c["check"].update(result="unrecognised"),
+    "M10": lambda c: c["release"].update(bound_to="valve.open/valve:orchard-2/i-1"),
+    "M11": lambda c: c["release"].update(bound_to="valve.open/valve:orchard-1/i-2"),
+    "M12": lambda c: (c["readings"][0].update(value_c=6.0), c["readings"][1].update(value_c=-8.0)),
+    "M13": lambda c: c["release"]["names"].update(findings=["f-other"]),
+    "M14": lambda c: c["check"].update(covers=["f-other"]),
+    "M15": lambda c: c["known_answer"].update(by="key:checker-other"),
 }
 
 
